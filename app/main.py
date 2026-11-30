@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.74"
+VERSION = "1.75"
 NOMBRE = "Diana"
 
 
@@ -480,16 +480,20 @@ KIND_NAME = {"F": "Factura", "Q": "Cotización", "G": "Conduce", "O": "Orden de 
              "NC": "Nota de crédito", "ND": "Nota de débito"}
 
 
-SERVICIOS = set()   # códigos de productos que son servicio (no llevan inventario); se carga al abrir y al guardar un producto
+SERVICIOS = {}   # servicios (no llevan inventario): código -> costo por unidad que le llegó del inventario por transferencia
 
 
 def montos_doc(lines, discount=0):
     sub = round(sum(l["qty"] * l["price"] for l in lines), 2)
     itb = calc_itbis(lines, discount or 0)
-    es_serv = lambda l: (l.get("code") or "").strip() in SERVICIOS
+    def de_inv(l):
+        """Costo por unidad que sale del Inventario: todo en un producto normal; en un servicio, solo lo que
+        le llegó del inventario por transferencia de costo."""
+        code = (l.get("code") or "").strip(); c = l.get("cost") or 0
+        return max(0, min(SERVICIOS[code], c)) if code in SERVICIOS else c
     return dict(sub=sub, desc=discount or 0, itb=itb, total=round(sub + itb - (discount or 0), 2),
-                costo=round(sum(l["qty"] * (l.get("cost") or 0) for l in lines if not es_serv(l)), 2),
-                costo_serv=round(sum(l["qty"] * (l.get("cost") or 0) for l in lines if es_serv(l)), 2),
+                costo=round(sum(l["qty"] * de_inv(l) for l in lines), 2),
+                costo_serv=round(sum(l["qty"] * ((l.get("cost") or 0) - de_inv(l)) for l in lines), 2),
                 local=round(sum(l["qty"] * (l.get("cost_local") or 0) for l in lines), 2))
 
 
@@ -1215,6 +1219,15 @@ class App:
         if not self.db.cfg("fix_servicio_1001"):   # "transporte" (1001) es un servicio: no lleva inventario
             self.db.con.execute("UPDATE products SET servicio=1 WHERE code='1001' AND lower(trim(descr))='transporte'")
             self.db.set_cfg("fix_servicio_1001", "1")
+        if not self.db.cfg("fix_costo_inv_serv"):
+            # servicios que ya recibieron o pasaron costo por transferencia: se anota cuánto de su costo vino del inventario
+            for t in self.db.q("SELECT origen, detalle FROM cost_transfers WHERE reversada=0"):
+                dt = json.loads(t["detalle"])
+                self.db.con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)-? WHERE code=? AND COALESCE(servicio,0)=1",
+                                    (dt["origen"][2], dt["origen"][0]))
+                for c_, q_, add_ in dt["destinos"]:
+                    self.db.con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)+? WHERE code=? AND COALESCE(servicio,0)=1", (add_, c_))
+            self.db.set_cfg("fix_costo_inv_serv", "1")
         SERVICIOS.clear(); SERVICIOS.update(self.db.servicios())
         try:
             self.renombrar_pdfs_viejos()
@@ -1647,7 +1660,8 @@ class App:
         cxc_f = round(sum(s for _, s in db.open_invoices(None)), 2)   # saldos a favor van a un pasivo, no restan aqui
         cxp_f = round(sum(s for _, s in db.open_payables(None)), 2)
         exist = db.stock_al(hoy)
-        inv_f = round(sum(exist.get(p["code"], 0) * (p["cost"] or 0) for p in db.q("SELECT code, cost FROM products WHERE COALESCE(servicio,0)=0")), 2)
+        inv_f = round(sum(exist.get(p["code"], 0) * ((p["costo_inv"] or 0) if p["servicio"] else (p["cost"] or 0))
+                          for p in db.q("SELECT code, cost, servicio, costo_inv FROM products")), 2)
         vf = {True: 0.0, False: 0.0}
         for r in db.q("SELECT subtotal, discount, tipo FROM invoices WHERE deleted=0 AND date BETWEEN ? AND ?", (d1, d2)):
             vf[(r["tipo"] or 0) != 0] += (r["subtotal"] or 0) - (r["discount"] or 0)
@@ -2587,6 +2601,7 @@ class App:
         s = self.tv_p.selection(); return s[0] if s else None
 
     def load_productos(self):
+        SERVICIOS.clear(); SERVICIOS.update(self.db.servicios())
         self.tv_p.delete(*self.tv_p.get_children())
         s = self.ps.get().lower()
         mv = {r[0]: r[1] for r in self.db.q("SELECT code, SUM(qty) FROM stock_moves GROUP BY code")}
@@ -2768,8 +2783,10 @@ class App:
                 con.execute("DELETE FROM cost_transfers WHERE id=?", (tid,)); con.commit()
                 messagebox.showwarning("Transferencia de costo", f"No se pudo hacer el asiento:\n{e}", parent=top); return
             con.execute("UPDATE products SET cost=? WHERE code=?", (round(co - pu, 2), o))
+            con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)-? WHERE code=? AND COALESCE(servicio,0)=1", (pu, o))
             for c, q, cd, add in ds:
                 con.execute("UPDATE products SET cost=? WHERE code=?", (cd + add, c))
+                con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)+? WHERE code=? AND COALESCE(servicio,0)=1", (add, c))
             con.execute("UPDATE cost_transfers SET jv_id=? WHERE id=?", (jid, tid)); con.commit()
             top.destroy(); self.load_productos()
             messagebox.showinfo("Transferencia de costo", f"Listo. Se pasaron RD$ {m2(tot)} de {o} a {nombres}.")
@@ -2815,8 +2832,10 @@ class App:
             except Exception as e:
                 messagebox.showwarning("Reversar", f"No se pudo reversar el asiento:\n{e}", parent=top); return
             con.execute("UPDATE products SET cost=cost+? WHERE code=?", (pu, o))
+            con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)+? WHERE code=? AND COALESCE(servicio,0)=1", (pu, o))
             for c, q, add in d["destinos"]:
                 con.execute("UPDATE products SET cost=MAX(cost-?,0) WHERE code=?", (add, c))
+                con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)-? WHERE code=? AND COALESCE(servicio,0)=1", (add, c))
             con.execute("UPDATE cost_transfers SET reversada=1 WHERE id=?", (r["id"],)); con.commit()
             cargar(); self.load_productos()
         bf = ttk.Frame(top); bf.pack(pady=6)
