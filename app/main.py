@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.73"
+VERSION = "1.74"
 NOMBRE = "Diana"
 
 
@@ -3485,7 +3485,43 @@ class App:
         self.root.mainloop()
 
 
+_MUTEX = None
+
+
+def ya_abierto():
+    """True si Diana ya está abierta en esta computadora (Windows). En ese caso trae su ventana al frente."""
+    global _MUTEX
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        _MUTEX = k32.CreateMutexW(None, False, "Canopolis_Diana_una_sola_vez")   # se suelta solo al cerrar el programa
+        if k32.GetLastError() != 183:   # 183 = ya existe: hay otra Diana abierta
+            return False
+        u32 = ctypes.windll.user32
+        encontrada = []
+        PROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def ver(h, _):
+            buf = ctypes.create_unicode_buffer(300)
+            u32.GetWindowTextW(ctypes.c_void_p(h), buf, 300)
+            if buf.value.startswith(NOMBRE + " ") and "Facturación y Contabilidad" in buf.value and u32.IsWindowVisible(ctypes.c_void_p(h)):
+                encontrada.append(h); return False
+            return True
+        u32.EnumWindows(PROC(ver), 0)
+        if encontrada:
+            h = ctypes.c_void_p(encontrada[0])
+            if u32.IsIconic(h): u32.ShowWindow(h, 9)   # 9 = restaurar si está minimizada
+            u32.SetForegroundWindow(h)
+        u32.MessageBoxW(None, f"{NOMBRE} ya está abierto en esta computadora.\n\nUse la ventana que ya está abierta.", NOMBRE, 0x40 | 0x40000)
+        return True
+    except Exception:
+        return False   # si la comprobación falla, el programa abre normal
+
+
 def main():
+    if ya_abierto():
+        return
     try:
         App().run()
     except Exception:
