@@ -385,6 +385,23 @@ def guardar_con_bloqueo(parent, gl, h, lineas, jv_id=None):
 
 
 # =====================================================================================  integracion con Facturacion
+def descr_guardada(gl, ref, descr):
+    """Descripción que el usuario escribió antes para el asiento de este documento (si escribió alguna)."""
+    gl.con.execute("CREATE TABLE IF NOT EXISTS gl_descr(ref TEXT PRIMARY KEY, descr TEXT)")
+    r = gl.con.execute("SELECT descr FROM gl_descr WHERE ref=?", (ref,)).fetchone() if ref else None
+    return r[0] if r and r[0] else descr
+
+
+def guardar_descr(gl, ref, d):
+    """Se queda grabado lo que se escribió en Descripción (OK, Hacer después o Ya está en el diario)."""
+    try:
+        t = d.vdesc.get().strip()
+        if ref and t and d.result:
+            gl.con.execute("INSERT OR REPLACE INTO gl_descr(ref, descr) VALUES(?,?)", (ref, t)); gl.con.commit()
+    except Exception:
+        pass
+
+
 def pedir_asiento_documento(parent, gl, ref, titulo, info, descr, fecha, op=None, montos=None):
     """Con op: asiento automatico sin ventana.
     Abre la ventana de asiento para un documento de Facturación.
@@ -397,12 +414,13 @@ def pedir_asiento_documento(parent, gl, ref, titulo, info, descr, fecha, op=None
         return False
     if not gl.arranque():
         return False
-    d = AsientoDialog(parent, gl, jv_id=jv_id, modo="documento", titulo=titulo, info=info, descr=descr,
+    d = AsientoDialog(parent, gl, jv_id=jv_id, modo="documento", titulo=titulo, info=info, descr=descr_guardada(gl, ref, descr),
                       fecha=fecha, ref=ref, source=ORIGEN.get(ref.split(":")[0], "Facturación"), hacer_despues=True)
     if jv_id:
         # al editar se respeta lo ya puesto, pero la fecha sigue a la del documento
         d.vfecha.set(H["dmy"](fecha))
     parent.wait_window(d)
+    guardar_descr(gl, ref, d)
     if not d.result:
         return None
     if d.result == "DESPUES":
@@ -1172,11 +1190,12 @@ def asiento_automatico(parent, gl, ref, descr, fecha, op, montos, titulo="Asient
     for l in lineas:
         c = gl.cuenta(l["account_id"])
         pre.append(dict(amount=l["amount"], code=c["code"], sub1=None, sub2=None, sub3=None, name=""))
-    d = AsientoDialog(parent, gl, jv_id=jv_id, modo="documento", titulo=titulo, info=info, descr=descr,
+    d = AsientoDialog(parent, gl, jv_id=jv_id, modo="documento", titulo=titulo, info=info, descr=descr_guardada(gl, ref, descr),
                       fecha=fecha, ref=ref, source=ORIGEN.get(ref.split(":")[0], "Facturación"), prellenar=pre,
                       ya_en_diario=ya_en_diario, hacer_despues=True)
     d.vfecha.set(H["dmy"](fecha if not isinstance(fecha, str) else datetime.date.fromisoformat(fecha)))
     parent.wait_window(d)
+    guardar_descr(gl, ref, d)
     if not d.result:
         return None
     if d.result == "YA":
