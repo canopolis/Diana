@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.78"
+VERSION = "1.79"
 NOMBRE = "Diana"
 
 
@@ -1544,7 +1544,8 @@ class App:
         (movimiento neto desde esa fecha) si es mayor que cero. Lo anterior a la fecha de arranque no se toca."""
         import unicodedata
         def norm(s):
-            return "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(ch) != "Mn")
+            t = "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(ch) != "Mn")
+            return " ".join(t.replace(".", " ").split())   # "2da. caja chica" = "2da caja chica"
         d1 = (self.gl.arranque() or "")[:10]
         if not d1: return []
         out = []
@@ -1567,7 +1568,8 @@ class App:
         Miguel Canahuate BHD. Cada asiento se aprueba (OK) o se rechaza (queda pendiente)."""
         import unicodedata
         def norm(s):
-            return "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(ch) != "Mn")
+            t = "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(ch) != "Mn")
+            return " ".join(t.replace(".", " ").split())   # "2da. caja chica" = "2da caja chica"
         gl = self.gl; hoy = datetime.date.today()
         d1 = (gl.arranque() or "")[:10]
         for caja, saldo in (self.transito_por_pasar() if solo_transito else self.balances_por_pasar()):
