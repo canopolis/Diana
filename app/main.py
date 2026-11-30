@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.76"
+VERSION = "1.77"
 NOMBRE = "Diana"
 
 
@@ -1873,6 +1873,8 @@ class App:
         pagadas = self.compras_pagadas_directo()
         if pagadas:
             self.pagadas_directo(pagadas)
+        if self.balances_por_pasar():   # dinero en tránsito / 2da caja chica: la conciliación ofrece cada depósito, uno por uno
+            self.pasar_caja_chica()
         self.cuadrar_valores()
         self.refresh_all()
 

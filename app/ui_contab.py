@@ -592,7 +592,7 @@ class DiarioTab:
         except Exception:
             pass
         try:
-            self._rev_on = bool(self.app.hay_pendientes())
+            self._rev_on = bool(self.app.hay_pendientes()) or bool(self.app.balances_por_pasar())   # dinero en tránsito: hay que conciliar
         except Exception:
             self._rev_on = False
         try:
@@ -619,6 +619,7 @@ class DiarioTab:
         if self._dep_n % 5 == 0:
             try:
                 bal = self.app.balances_por_pasar()
+                if bal and not self._rev_on: self._rev_on = True   # dinero en tránsito: Conciliar también parpadea
                 if bool(bal) != self._dep_on:
                     self._dep_on = bool(bal)
                     self.btn_dep.config(state="normal" if bal else "disabled",
