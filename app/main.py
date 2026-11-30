@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.77"
+VERSION = "1.78"
 NOMBRE = "Diana"
 
 
@@ -1535,6 +1535,10 @@ class App:
         out.sort(key=lambda x: (x["fecha"], x["ref"]))
         return out
 
+    def transito_por_pasar(self):
+        """Solo las cuentas en tránsito con dinero (la 2da caja chica no entra en la conciliación)."""
+        return [(c, v) for c, v in self.balances_por_pasar() if "transito" in sin_tildes(c["name"])]
+
     def balances_por_pasar(self):
         """[(cuenta, monto)] de Segunda caja chica y cuentas en tránsito: lo que entró desde la fecha de arranque
         (movimiento neto desde esa fecha) si es mayor que cero. Lo anterior a la fecha de arranque no se toca."""
@@ -1558,7 +1562,7 @@ class App:
                 if v > 0: out.append((c, v))
         return out
 
-    def pasar_caja_chica(self):
+    def pasar_caja_chica(self, solo_transito=False):
         """Ofrece pasar lo que hay en 2da caja chica / en tránsito (desde la fecha de arranque) a Canopolis o
         Miguel Canahuate BHD. Cada asiento se aprueba (OK) o se rechaza (queda pendiente)."""
         import unicodedata
@@ -1566,7 +1570,7 @@ class App:
             return "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(ch) != "Mn")
         gl = self.gl; hoy = datetime.date.today()
         d1 = (gl.arranque() or "")[:10]
-        for caja, saldo in self.balances_por_pasar():
+        for caja, saldo in (self.transito_por_pasar() if solo_transito else self.balances_por_pasar()):
             ctas = gl.cuentas()
             nom = f"{caja['code']} {caja['name']}"
             viejo_inc = 0
@@ -1873,8 +1877,8 @@ class App:
         pagadas = self.compras_pagadas_directo()
         if pagadas:
             self.pagadas_directo(pagadas)
-        if self.balances_por_pasar():   # dinero en tránsito / 2da caja chica: la conciliación ofrece cada depósito, uno por uno
-            self.pasar_caja_chica()
+        if self.transito_por_pasar():   # dinero en tránsito: la conciliación ofrece cada depósito, uno por uno (2da caja chica no)
+            self.pasar_caja_chica(solo_transito=True)
         self.cuadrar_valores()
         self.refresh_all()
 
