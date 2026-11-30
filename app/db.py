@@ -314,6 +314,8 @@ class DB:
         for col, typ in (("ecf_cod", "TEXT"), ("ecf_firma", "TEXT"), ("ecf_qr", "BLOB")):
             if col not in cols("invoices"):
                 self.con.execute(f"ALTER TABLE invoices ADD COLUMN {col} {typ}")
+        if "servicio" not in cols("products"):   # servicio: se vende pero no lleva inventario (transporte, etc.)
+            self.con.execute("ALTER TABLE products ADD COLUMN servicio INTEGER DEFAULT 0")
         if "unpaid" not in cols("invoices"):
             self.con.execute("ALTER TABLE invoices ADD COLUMN unpaid INTEGER DEFAULT 0")
         if "ncf" not in cols("odocs"):
@@ -402,10 +404,10 @@ class DB:
     def faltantes(self, lines, nro=None, kind="F"):
         """Productos de la factura cuya existencia no alcanza. Si la factura ya existe (nro), cuenta
         lo que ella misma ya tenia descontado. Devuelve [(code, descr, hay, lleva, queda)]."""
-        pedir = {}
+        pedir = {}; serv = self.servicios()
         for l in lines:
             code = (l.get("code") or "").strip()
-            if code:
+            if code and code not in serv:
                 pedir[code] = pedir.get(code, 0) + (l.get("qty") or 0)
         propio = {}
         if nro and kind == "G":
@@ -465,15 +467,20 @@ class DB:
         self.con.commit()
 
     def save_product(self, d):
-        old = self.one("SELECT origin, stock_base FROM products WHERE code=?", (d["code"],))
+        old = self.one("SELECT origin, stock_base, servicio FROM products WHERE code=?", (d["code"],))
         origin = "app" if not old or old["origin"] == "app" else "app-mod"
         self.con.execute(
-            "INSERT OR REPLACE INTO products(code,descr,price,price2,cost,stock_base,itbis,category,active,origin)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO products(code,descr,price,price2,cost,stock_base,itbis,category,active,origin,servicio)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (d["code"], d["descr"], d["price"], d.get("price2", 0), d.get("cost", 0),
              d.get("stock_base", old["stock_base"] if old else 0), d.get("itbis", 0),
-             d.get("category", ""), d.get("active", 1), origin))
+             d.get("category", ""), d.get("active", 1), origin,
+             d.get("servicio", (old["servicio"] or 0) if old else 0)))
         self.con.commit()
+
+    def servicios(self):
+        """Códigos de los productos marcados como servicio (no llevan inventario)."""
+        return {r[0] for r in self.q("SELECT code FROM products WHERE COALESCE(servicio,0)=1")}
 
     def can_delete_product(self, code):
         """Solo se elimina si nunca se vendió, compró ni movió (sin facturas, documentos ni movimientos de inventario).

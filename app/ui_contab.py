@@ -1118,6 +1118,8 @@ def lineas_auto(gl, op, m):
         add("cxc", tot); add(None, -neto, ventas); add("itbis_pagar", -itb)
         if op == "venta":
             add("costo", costo); add("inventario", -costo)
+            cs = round(m.get("costo_serv") or 0, 2)   # servicios (transporte, etc.): su costo se paga, no sale del inventario
+            add("costo", cs); add("banco_pagos", -cs)
     elif op == "nc":
         add("cxc", -tot); add(None, neto, ventas); add("itbis_pagar", itb)
         if m.get("devolucion"):
@@ -1145,6 +1147,7 @@ def asiento_automatico(parent, gl, ref, descr, fecha, op, montos, titulo="Asient
     if not gl.arranque() or (not jv_id and not gl.contabiliza(fecha)):
         return False
     faltan = [k for k in NECESITA[op] + (["costo_local"] if op == "compra" and (montos.get("local") or 0) else [])
+              + (["banco_pagos"] if op == "venta" and (montos.get("costo_serv") or 0) else [])
               if not cta_auto(gl, k)]
     if faltan:
         d = CuentasAutoDialog(parent, gl, faltan, "Esto se pregunta una sola vez. Desde ahora el asiento de esta operación\n"

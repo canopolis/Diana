@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.72"
+VERSION = "1.73"
 NOMBRE = "Diana"
 
 
@@ -480,11 +480,16 @@ KIND_NAME = {"F": "Factura", "Q": "Cotización", "G": "Conduce", "O": "Orden de 
              "NC": "Nota de crédito", "ND": "Nota de débito"}
 
 
+SERVICIOS = set()   # códigos de productos que son servicio (no llevan inventario); se carga al abrir y al guardar un producto
+
+
 def montos_doc(lines, discount=0):
     sub = round(sum(l["qty"] * l["price"] for l in lines), 2)
     itb = calc_itbis(lines, discount or 0)
+    es_serv = lambda l: (l.get("code") or "").strip() in SERVICIOS
     return dict(sub=sub, desc=discount or 0, itb=itb, total=round(sub + itb - (discount or 0), 2),
-                costo=round(sum(l["qty"] * (l.get("cost") or 0) for l in lines), 2),
+                costo=round(sum(l["qty"] * (l.get("cost") or 0) for l in lines if not es_serv(l)), 2),
+                costo_serv=round(sum(l["qty"] * (l.get("cost") or 0) for l in lines if es_serv(l)), 2),
                 local=round(sum(l["qty"] * (l.get("cost_local") or 0) for l in lines), 2))
 
 
@@ -1207,6 +1212,10 @@ class App:
         loc = elegir_carpeta_inicial(self.root)
         self.db = DB(loc=loc)
         self.gl = Contab(self.db)
+        if not self.db.cfg("fix_servicio_1001"):   # "transporte" (1001) es un servicio: no lleva inventario
+            self.db.con.execute("UPDATE products SET servicio=1 WHERE code='1001' AND lower(trim(descr))='transporte'")
+            self.db.set_cfg("fix_servicio_1001", "1")
+        SERVICIOS.clear(); SERVICIOS.update(self.db.servicios())
         try:
             self.renombrar_pdfs_viejos()
         except Exception:
@@ -1397,7 +1406,7 @@ class App:
             if (terms or "").strip().lower() in ("efectivo", "contado", "cash", "transferencia/cheque"): return False
             return bool(vence) and (vence or "")[:10] > (fecha or "")[:10]
         def lns(rows):
-            return [dict(qty=r["qty"] or 0, price=r["price"] or 0, cost=r["cost"] or 0, itbis=r["itbis"] or 0,
+            return [dict(code=r["code"] or "", qty=r["qty"] or 0, price=r["price"] or 0, cost=r["cost"] or 0, itbis=r["itbis"] or 0,
                          cost_local=(r["cost_local"] or 0) if "cost_local" in r.keys() else 0) for r in rows]
         # cuentas de ventas: si el asiento de una factura no lleva a ventas lo mismo que la factura, también queda pendiente
         cv = {c for c in (ui_contab.cta_auto(gl, "ventas_fiscal"), ui_contab.cta_auto(gl, "ventas_libres")) if c}
@@ -1498,6 +1507,7 @@ class App:
                       "LEFT JOIN products p ON p.code=s.code WHERE s.kind='A' AND (s.date BETWEEN ? AND ? "
                       "OR COALESCE(s.date,'')='' OR 'AJ:'||s.rowid IN (SELECT ref FROM gl_despues))", (d1, d2)):
             ref = f"AJ:{m['id']}"
+            if m["code"] in SERVICIOS: continue   # un servicio no lleva inventario: su ajuste no va al diario
             viejo = not m["date"]   # ajuste viejo sin fecha: se muestra una vez con fecha de hoy
             costo = m["cost"] if (m["cost"] or 0) else (m["pcost"] or 0)
             val = round((m["qty"] or 0) * costo, 2)
@@ -1637,7 +1647,7 @@ class App:
         cxc_f = round(sum(s for _, s in db.open_invoices(None)), 2)   # saldos a favor van a un pasivo, no restan aqui
         cxp_f = round(sum(s for _, s in db.open_payables(None)), 2)
         exist = db.stock_al(hoy)
-        inv_f = round(sum(exist.get(p["code"], 0) * (p["cost"] or 0) for p in db.q("SELECT code, cost FROM products")), 2)
+        inv_f = round(sum(exist.get(p["code"], 0) * (p["cost"] or 0) for p in db.q("SELECT code, cost FROM products WHERE COALESCE(servicio,0)=0")), 2)
         vf = {True: 0.0, False: 0.0}
         for r in db.q("SELECT subtotal, discount, tipo FROM invoices WHERE deleted=0 AND date BETWEEN ? AND ?", (d1, d2)):
             vf[(r["tipo"] or 0) != 0] += (r["subtotal"] or 0) - (r["discount"] or 0)
@@ -2594,7 +2604,9 @@ class App:
         vals = dict(self.db.one("SELECT * FROM products WHERE code=?", (code,))) if code else {"itbis": "0", "price2": 0, "cost": 0, "stock_base": 0}
         vals["itbis"] = itbis_txt(vals.get("itbis"))
         fields = [("code", "Código", "readonly" if code else "text"), ("descr", "Descripción", "text"), ("price", "Precio", "num"),
-                  ("price2", "Precio 2", "num"), ("cost", "Costo", "num"), ("itbis", "ITBIS %", "combo:" + "|".join(ITBIS_OPC)), ("category", "Categoría", "text")]
+                  ("price2", "Precio 2", "num"), ("cost", "Costo", "num"), ("itbis", "ITBIS %", "combo:" + "|".join(ITBIS_OPC)), ("category", "Categoría", "text"),
+                  ("servicio", "Servicio (sin inventario)", "combo:No|Sí")]
+        vals["servicio"] = "Sí" if vals.get("servicio") else "No"
         if not code: fields.append(("stock_base", "Existencia inicial", "num"))
         r = form_dialog(self.root, "Producto", fields, vals)
         if not r: return
@@ -2604,11 +2616,12 @@ class App:
             messagebox.showwarning("Producto", "Ese código ya existe."); return
         try:
             d = dict(code=r["code"], descr=r["descr"], price=num(r["price"]), price2=num(r["price2"]), cost=num(r["cost"]),
-                     itbis=num(r["itbis"]), category=r["category"], active=vals.get("active", 1))
+                     itbis=num(r["itbis"]), category=r["category"], active=vals.get("active", 1),
+                     servicio=1 if r.get("servicio") == "Sí" else 0)
             if not code: d["stock_base"] = num(r["stock_base"])
         except ValueError:
             messagebox.showwarning("Producto", "Número no válido."); return
-        self.db.save_product(d); self.load_productos()
+        self.db.save_product(d); SERVICIOS.clear(); SERVICIOS.update(self.db.servicios()); self.load_productos()
 
     def ajustar(self):
         code = self.sel_p()
