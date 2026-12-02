@@ -629,7 +629,7 @@ class InvoiceEditor(tk.Toplevel):
             ttk.Label(sw, text="Costo en origen y costo local").pack(side="left")
             ttk.Button(sw, text="Agregar línea", command=self.add_line).pack(side="left", padx=10)
         add = ttk.Frame(lf); add.pack(fill="x", pady=4)
-        self.pv = {k: tk.StringVar() for k in ("code", "descr", "qty", "price", "local", "venta", "itbis")}
+        self.pv = {k: tk.StringVar() for k in ("code", "descr", "qty", "price", "local", "venta", "itbis", "csrv")}
         self.pv["itbis"].set("0")
         ttk.Label(add, text="Código").pack(side="left")
         pe = ttk.Entry(add, textvariable=self.pv["code"], width=12); pe.pack(side="left", padx=3)
@@ -646,11 +646,15 @@ class InvoiceEditor(tk.Toplevel):
             self._ent_local = ttk.Entry(add, textvariable=self.pv["local"], width=10)
             ttk.Label(add, text="Precio venta").pack(side="left")
             ttk.Entry(add, textvariable=self.pv["venta"], width=10).pack(side="left", padx=3)
-        ttk.Label(add, text="ITBIS %").pack(side="left")
+        # servicio con costo 0 en una factura: aparece aquí mismo una casilla para su costo en esta factura (opcional)
+        self._lbl_csrv = ttk.Label(add, text="Costo del servicio (esta factura)", foreground="#b00020")
+        self._ent_csrv = ttk.Entry(add, textvariable=self.pv["csrv"], width=10)
+        self._lbl_itbis = ttk.Label(add, text="ITBIS %"); self._lbl_itbis.pack(side="left")
         ttk.Combobox(add, textvariable=self.pv["itbis"], values=ITBIS_OPC, width=4, state="readonly").pack(side="left", padx=3)
         if self.kind != "O":   # en la orden de compra el botón va al lado de "Costo en origen y costo local"
             ttk.Button(add, text="Agregar línea", command=self.add_line).pack(side="left", padx=6)
         pr.bind("<Return>", lambda e: self.add_line()); qe.bind("<Return>", lambda e: self.add_line())
+        self._ent_csrv.bind("<Return>", lambda e: self.add_line())
 
         if self.kind == "O":
             cols = ("#", "Código", "Descripción / comentario", "Cantidad", "Costo en origen", "Costo local", "Costo", "ITBIS %",
@@ -766,6 +770,18 @@ class InvoiceEditor(tk.Toplevel):
             self.pv["price"].set(f"{p['price']:.2f}")
         if not self.pv["qty"].get(): self.pv["qty"].set("1")
         self.pv["itbis"].set(itbis_txt(p["itbis"]))
+        self.mostrar_costo_servicio(p)
+
+    def mostrar_costo_servicio(self, p=None):
+        """Muestra la casilla de costo solo si es una factura y el producto es un servicio con costo 0."""
+        if not hasattr(self, "_ent_csrv"): return
+        self.pv["csrv"].set("")
+        if self.kind == "F" and p and p["code"] in SERVICIOS and not (p["cost"] or 0):
+            self._lbl_csrv.pack(side="left", padx=(8, 0), before=self._lbl_itbis)
+            self._ent_csrv.pack(side="left", padx=3, before=self._lbl_itbis)
+            self._ent_csrv.focus_set()
+        else:
+            self._lbl_csrv.pack_forget(); self._ent_csrv.pack_forget()
 
     def add_line(self):
         code = self.pv["code"].get().strip()
@@ -784,25 +800,18 @@ class InvoiceEditor(tk.Toplevel):
         except ValueError:
             messagebox.showwarning("Producto", "Cantidad o precio no válido.", parent=self); return
         costo = p["cost"]
-        if self.kind == "F" and code in SERVICIOS and not (costo or 0):
-            # servicio sin costo: se puede poner el costo solo para esta factura (la ficha no cambia); va al Diario
-            if messagebox.askyesno("Servicio sin costo", f"{code} {p['descr']} es un servicio y tiene costo 0.\n\n"
-                                   "¿Desea poner el costo de este servicio para esta factura?", parent=self):
-                from tkinter import simpledialog
-                while True:
-                    t = simpledialog.askstring("Costo del servicio", f"Costo por unidad de {code} para esta factura (RD$):",
-                                               parent=self)
-                    if t is None: break
-                    try:
-                        v = num(t)
-                        if v < 0: raise ValueError
-                        costo = round(v, 2); break
-                    except ValueError:
-                        messagebox.showwarning("Costo del servicio", "Escriba un número válido.", parent=self)
+        if self.kind == "F" and code in SERVICIOS and not (costo or 0) and self.pv["csrv"].get().strip():
+            # servicio sin costo: el costo escrito vale solo para esta factura (la ficha no cambia) y va al Diario
+            try:
+                costo = round(num(self.pv["csrv"].get()), 2)
+                if costo < 0: raise ValueError
+            except ValueError:
+                messagebox.showwarning("Producto", "Costo del servicio no válido.", parent=self); return
         self.lines.append(dict(code=code, descr=self.pv["descr"].get() or p["descr"], qty=qty, price=price,
                                cost=costo, itbis=num(self.pv["itbis"].get(), 0), venta=venta, cost_local=local))
         for k in self.pv: self.pv[k].set("")
         self.pv["itbis"].set("0")
+        self.mostrar_costo_servicio(None)
         self.refresh_lines()
 
     def refresh_lines(self):
