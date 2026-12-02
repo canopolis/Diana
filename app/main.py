@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.81"
+VERSION = "1.82"
 NOMBRE = "Diana"
 
 
@@ -783,8 +783,24 @@ class InvoiceEditor(tk.Toplevel):
             if venta: num(venta)
         except ValueError:
             messagebox.showwarning("Producto", "Cantidad o precio no válido.", parent=self); return
+        costo = p["cost"]
+        if self.kind == "F" and code in SERVICIOS and not (costo or 0):
+            # servicio sin costo: se puede poner el costo solo para esta factura (la ficha no cambia); va al Diario
+            if messagebox.askyesno("Servicio sin costo", f"{code} {p['descr']} es un servicio y tiene costo 0.\n\n"
+                                   "¿Desea poner el costo de este servicio para esta factura?", parent=self):
+                from tkinter import simpledialog
+                while True:
+                    t = simpledialog.askstring("Costo del servicio", f"Costo por unidad de {code} para esta factura (RD$):",
+                                               parent=self)
+                    if t is None: break
+                    try:
+                        v = num(t)
+                        if v < 0: raise ValueError
+                        costo = round(v, 2); break
+                    except ValueError:
+                        messagebox.showwarning("Costo del servicio", "Escriba un número válido.", parent=self)
         self.lines.append(dict(code=code, descr=self.pv["descr"].get() or p["descr"], qty=qty, price=price,
-                               cost=p["cost"], itbis=num(self.pv["itbis"].get(), 0), venta=venta, cost_local=local))
+                               cost=costo, itbis=num(self.pv["itbis"].get(), 0), venta=venta, cost_local=local))
         for k in self.pv: self.pv[k].set("")
         self.pv["itbis"].set("0")
         self.refresh_lines()
