@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.80"
+VERSION = "1.81"
 NOMBRE = "Diana"
 
 
@@ -361,6 +361,10 @@ def confirmar_existencias(db, lines, nro, titulo, parent=None, kind="F", doc="la
     det = "\n".join(f"{c} {d}: hay {q(h)}, {doc} lleva {q(l)}, quedaría en {q(r)}" for c, d, h, l, r in f[:20])
     if len(f) > 20:
         det += f"\n... y {len(f) - 20} más"
+    if kind == "F":   # prohibido facturar productos sin existencia o con existencia negativa
+        messagebox.showwarning(titulo, "No se puede facturar: no hay existencia suficiente de:\n\n" + det +
+                               "\n\nAjuste la existencia o quite esos productos de la factura.", parent=parent)
+        return False
     return messagebox.askyesno(titulo, "No hay existencia suficiente de:\n\n" + det +
                                f"\n\n¿Crear {doc} de todos modos?", parent=parent)
 
@@ -1228,6 +1232,15 @@ class App:
                 for c_, q_, add_ in dt["destinos"]:
                     self.db.con.execute("UPDATE products SET costo_inv=COALESCE(costo_inv,0)+? WHERE code=? AND COALESCE(servicio,0)=1", (add_, c_))
             self.db.set_cfg("fix_costo_inv_serv", "1")
+        if not self.db.cfg("fix_serv_negativos"):
+            # un servicio no lleva inventario: se quitan sus movimientos de existencia (quedaba en -1), sin asientos
+            for code in self.db.servicios():
+                if self.db.con.execute("SELECT COUNT(*) FROM gl_jv WHERE ref IN (SELECT 'AJ:'||rowid FROM stock_moves "
+                                       "WHERE code=? AND kind='A')", (code,)).fetchone()[0]:
+                    continue   # si algún ajuste suyo tiene asiento, no se toca
+                self.db.con.execute("DELETE FROM stock_moves WHERE code=?", (code,))
+                self.db.con.execute("UPDATE products SET stock_base=0 WHERE code=?", (code,))
+            self.db.set_cfg("fix_serv_negativos", "1")
         SERVICIOS.clear(); SERVICIOS.update(self.db.servicios())
         try:
             self.renombrar_pdfs_viejos()

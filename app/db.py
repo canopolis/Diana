@@ -581,7 +581,9 @@ class DB:
         orig = {}
         for l in self.q("SELECT code,qty FROM orig_lines WHERE nro=? AND kind='F'", (nro,)):
             orig[l["code"]] = orig.get(l["code"], 0) + l["qty"]
+        serv = self.servicios()   # un servicio no lleva inventario: no mueve existencia
         for code in set(cur) | set(orig):
+            if code in serv: continue
             diff = orig.get(code, 0) - cur.get(code, 0)
             if abs(diff) > 1e-9:
                 self.con.execute("INSERT INTO stock_moves(nro,code,qty,kind) VALUES(?,?,?,'F')", (nro, code, diff))
@@ -741,7 +743,9 @@ class DB:
         for l in self.q("SELECT code,qty FROM orig_lines WHERE kind=? AND nro=?", (kind, nro)):
             orig[l["code"]] = orig.get(l["code"], 0) + l["qty"]
         sign = 1 if kind in ("O", "NC") else -1   # orden recibida y devolucion suman, conduce resta
+        serv = self.servicios() if kind != "O" else {}   # un servicio vendido no mueve existencia
         for code in set(cur) | set(orig):
+            if code in serv: continue
             diff = sign * (cur.get(code, 0) - orig.get(code, 0))
             if abs(diff) > 1e-9:
                 self.con.execute("INSERT INTO stock_moves(nro,code,qty,kind) VALUES(?,?,?,?)", (nro, code, diff, kind))
