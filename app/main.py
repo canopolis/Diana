@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.84"
+VERSION = "1.85"
 NOMBRE = "Diana"
 
 
@@ -3399,13 +3399,12 @@ class App:
         r = form_dialog(self.root, "Secuencia de comprobantes", [
             ("serie", "Comprobante", "combo:" + SER_E + "|" + SER_B),
             ("tipo_n", "Tipo", "combo:" + "|".join(tipos)),
-            ("next_num", "Primer número a usar", "num"), ("limit_num", "Último número autorizado", "num"),
-            ("auth", "Fecha autorización (DD/MM/AAAA)", "date")], vals)
+            ("next_num", "Primer número a usar", "num"), ("limit_num", "Último número autorizado", "num")], vals)
         if not r: return
         try:
             tipo = next(t for t in orden if tipo_nombre(t) == r["tipo_n"])
             nx = int(num(r["next_num"])); lm = int(num(r["limit_num"]))
-            au = fmt_date(read_dmy(r["auth"])) if r["auth"] else ""
+            au = (old or {}).get("auth_date") or ""   # la fecha de autorización ya no se pide; la que había se conserva
         except (ValueError, StopIteration) as e:
             messagebox.showwarning("Comprobantes", f"Dato no válido. {e}"); return
         es_e = r["serie"] == SER_E
