@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.83"
+VERSION = "1.84"
 NOMBRE = "Diana"
 
 
@@ -3368,8 +3368,8 @@ class App:
         self.tv_s.pack(fill="both", expand=True)
         menu_derecho(self.tv_s, self.root, (("Editar", lambda: self.edit_seq(self.sel_s(), True)),
                                             ("Activar / desactivar", self.toggle_seq)))
-        ttk.Label(fr, text="Para el e-CF el prefijo es como Monica lo guarda, por ejemplo  ......E3100  (crédito fiscal) o  ......E3200  "
-                           "(consumidor final). El NCF queda: prefijo + número de 8 dígitos.").pack(anchor="w", padx=6, pady=4)
+        ttk.Label(fr, text="Según la DGII: e-CF = E + tipo (2) + secuencial de 10 dígitos = 13 caracteres.  "
+                           "Serie B = B + tipo (2) + secuencial de 8 dígitos = 11 caracteres.").pack(anchor="w", padx=6, pady=4)
 
     def sel_s(self):
         s = self.tv_s.selection(); return int(s[0]) if s else None
@@ -3381,37 +3381,55 @@ class App:
             q = self.db.seq_remaining(s)
             tag = "off" if not s["active"] else ("low" if q <= lim else "")
             self.tv_s.insert("", "end", iid=str(s["id"]), tags=(tag,), values=(
-                s["id"], tipo_nombre(s["tipo"]), s["fixed"], self.db.ncf_text(s["fixed"], s["next_num"]),
+                s["id"], tipo_nombre(s["tipo"]), s["fixed"], self.db.ncf_text(s["fixed"], s["next_num"], s["digitos"]),
                 s["next_num"], s["limit_num"], q, "Activa" if s["active"] else "Inactiva", dmy(s["auth_date"])))
 
     def edit_seq(self, sid, need=False):
+        from db import COD_B, COD_E
         if need and not sid:
             messagebox.showinfo("Comprobantes", "Seleccione una secuencia."); return
-        tipos = [tipo_nombre(t) for t in (1, 2, 14, 15, 16, 3, 4)]
-        vals = dict(self.db.one("SELECT * FROM sequences WHERE id=?", (sid,))) if sid else {"fixed": "......E3100", "next_num": 1, "tipo": 1}
+        orden = (1, 2, 14, 15, 16, 3, 4)
+        tipos = [tipo_nombre(t) for t in orden]
+        SER_E, SER_B = "Electrónico (e-CF, 13 caracteres)", "Tradicional (serie B, 11 caracteres)"
+        old = dict(self.db.one("SELECT * FROM sequences WHERE id=?", (sid,))) if sid else None
+        vals = dict(old) if old else {"next_num": 1, "tipo": 1}
+        limpio = ((old or {}).get("fixed") or "").lstrip(".*")
+        vals["serie"] = SER_B if limpio.startswith("B") else SER_E
         vals["tipo_n"] = tipo_nombre(vals["tipo"]); vals["auth"] = dmy(vals.get("auth_date"))
         r = form_dialog(self.root, "Secuencia de comprobantes", [
-            ("tipo_n", "Tipo", "combo:" + "|".join(tipos)), ("fixed", "Prefijo", "text"),
+            ("serie", "Comprobante", "combo:" + SER_E + "|" + SER_B),
+            ("tipo_n", "Tipo", "combo:" + "|".join(tipos)),
             ("next_num", "Primer número a usar", "num"), ("limit_num", "Último número autorizado", "num"),
             ("auth", "Fecha autorización (DD/MM/AAAA)", "date")], vals)
         if not r: return
         try:
-            tipo = next(t for t in (1, 2, 14, 15, 16, 3, 4) if tipo_nombre(t) == r["tipo_n"])
+            tipo = next(t for t in orden if tipo_nombre(t) == r["tipo_n"])
             nx = int(num(r["next_num"])); lm = int(num(r["limit_num"]))
             au = fmt_date(read_dmy(r["auth"])) if r["auth"] else ""
         except (ValueError, StopIteration) as e:
             messagebox.showwarning("Comprobantes", f"Dato no válido. {e}"); return
-        if not r["fixed"] or lm < nx:
-            messagebox.showwarning("Comprobantes", "Revise el prefijo y que el último número sea mayor o igual al primero."); return
+        es_e = r["serie"] == SER_E
+        fixed, dig, largo = ("E" + COD_E[tipo], 10, 13) if es_e else ("B" + COD_B[tipo], 8, 11)
+        if old and old["tipo"] == tipo and ((old["fixed"] or "").lstrip(".*")[:3] == fixed):
+            fixed = old["fixed"]   # se respeta el prefijo guardado (p. ej. con los puntos de Monica): el NCF no cambia
+        if nx < 1 or lm < nx:
+            messagebox.showwarning("Comprobantes", "El último número autorizado debe ser mayor o igual al primero."); return
+        n1, n2 = self.db.ncf_text(fixed, nx, dig), self.db.ncf_text(fixed, lm, dig)
+        if len(n1.lstrip(".*")) != largo or len(n2.lstrip(".*")) != largo:
+            messagebox.showwarning("Comprobantes", f"El NCF no da {largo} caracteres ({n2.lstrip('.*')}). "
+                                                   "Revise los números autorizados."); return
+        if not messagebox.askyesno("Comprobantes", f"{tipo_nombre(tipo)}\n\nPrimer NCF:   {n1.lstrip('.*')}\n"
+                                   f"Último NCF:   {n2.lstrip('.*')}\nCantidad:   {lm - nx + 1}\n\n¿Guardar la secuencia?"):
+            return
         try:
             if sid:
-                self.db.con.execute("UPDATE sequences SET tipo=?,name=?,fixed=?,next_num=?,limit_num=?,auth_date=? WHERE id=?",
-                                    (tipo, tipo_nombre(tipo), r["fixed"], nx, lm, au, sid))
+                self.db.con.execute("UPDATE sequences SET tipo=?,name=?,fixed=?,digitos=?,next_num=?,limit_num=?,auth_date=? WHERE id=?",
+                                    (tipo, tipo_nombre(tipo), fixed, dig, nx, lm, au, sid))
             else:
                 if messagebox.askyesno("Comprobantes", "¿Desactivar las otras secuencias de este mismo tipo?"):
                     self.db.con.execute("UPDATE sequences SET active=0 WHERE tipo=?", (tipo,))
-                self.db.con.execute("INSERT INTO sequences(tipo,name,fixed,next_num,limit_num,active,auth_date) VALUES(?,?,?,?,?,1,?)",
-                                    (tipo, tipo_nombre(tipo), r["fixed"], nx, lm, au))
+                self.db.con.execute("INSERT INTO sequences(tipo,name,fixed,digitos,next_num,limit_num,active,auth_date) "
+                                    "VALUES(?,?,?,?,?,?,1,?)", (tipo, tipo_nombre(tipo), fixed, dig, nx, lm, au))
             self.db.con.commit()
         except Exception as e:
             messagebox.showwarning("Comprobantes", f"No se pudo guardar: {e}"); return

@@ -206,6 +206,9 @@ TIPOS = {
     16: ("Factura. Exportaciones", "FACTURA. EXPORTACIONES"),
 }
 TIPOS_FACTURA = [1, 2, 14, 15, 16, 0]
+# código DGII de cada tipo: serie B (NCF de 11 caracteres) y e-CF (13 caracteres)
+COD_B = {1: "01", 2: "02", 3: "04", 4: "03", 14: "14", 15: "15", 16: "16"}
+COD_E = {1: "31", 2: "32", 3: "34", 4: "33", 14: "44", 15: "45", 16: "46"}
 
 DEFAULT_CONFIG = {
     "emp_nombre": "Canopolis",
@@ -314,6 +317,15 @@ class DB:
         for col, typ in (("ecf_cod", "TEXT"), ("ecf_firma", "TEXT"), ("ecf_qr", "BLOB")):
             if col not in cols("invoices"):
                 self.con.execute(f"ALTER TABLE invoices ADD COLUMN {col} {typ}")
+        if "digitos" not in cols("sequences"):   # dígitos del secuencial: 8 serie B, 10 e-CF (DGII)
+            self.con.execute("ALTER TABLE sequences ADD COLUMN digitos INTEGER DEFAULT 8")
+            import re as _re
+            for sq in self.con.execute("SELECT id, fixed FROM sequences").fetchall():
+                f = sq[1] or ""
+                # e-CF guardado al estilo Monica (E3100 + 8 dígitos) pasa a E31 + 10 dígitos: el NCF queda idéntico
+                if _re.fullmatch(r"[.*]*[E-OQ-Z]\d\d00", f):
+                    self.con.execute("UPDATE sequences SET fixed=?, digitos=10 WHERE id=?", (f[:-2], sq[0]))
+            self.con.commit()
         if "servicio" not in cols("products"):   # servicio: se vende pero no lleva inventario (transporte, etc.)
             self.con.execute("ALTER TABLE products ADD COLUMN servicio INTEGER DEFAULT 0")
         if "costo_inv" not in cols("products"):   # servicio: parte de su costo (por unidad) que vino del inventario por transferencia
@@ -500,8 +512,8 @@ class DB:
 
     # ---------- secuencias ----------
     @staticmethod
-    def ncf_text(fixed, num):
-        return f"{fixed}{int(num):08d}"
+    def ncf_text(fixed, num, digitos=8):
+        return f"{fixed}{int(num):0{int(digitos or 8)}d}"
 
     def seq_remaining(self, s):
         return max(0, int(s["limit_num"]) - int(s["next_num"]) + 1)
@@ -517,7 +529,7 @@ class DB:
         s = self.active_seq(tipo)
         if not s:
             return ""
-        ncf = self.ncf_text(s["fixed"], s["next_num"])
+        ncf = self.ncf_text(s["fixed"], s["next_num"], s["digitos"])
         self.con.execute("UPDATE sequences SET next_num=next_num+1 WHERE id=?", (s["id"],))
         return ncf
 
@@ -679,10 +691,10 @@ class DB:
         pref, num = ncf[:3], int(ncf[3:])
         for s in self.q("SELECT * FROM sequences ORDER BY active DESC, id DESC"):
             limpio = (s["fixed"] or "").lstrip(".*")
-            if limpio.startswith(pref) and self.ncf_text(s["fixed"], num).lstrip(".*") == ncf:
+            if limpio.startswith(pref) and self.ncf_text(s["fixed"], num, s["digitos"]).lstrip(".*") == ncf:
                 if int(s["next_num"]) <= num:
                     self.con.execute("UPDATE sequences SET next_num=? WHERE id=?", (num + 1, s["id"]))
-                return self.ncf_text(s["fixed"], num)
+                return self.ncf_text(s["fixed"], num, s["digitos"])
         return ncf
 
     def ncf_usado(self, ncf):
