@@ -569,6 +569,10 @@ class DiarioTab:
             d1 = H["read_dmy"](self.vd.get()).isoformat(); d2 = H["read_dmy"](self.vh.get()).isoformat()
         except ValueError as e:
             messagebox.showwarning("Fechas", str(e)); return
+        if d2 >= datetime.date.today().isoformat():
+            # "Hasta" en hoy o después: también salen los asientos con fecha posterior a hoy
+            ult = self.gl.con.execute("SELECT MAX(date) FROM gl_jv").fetchone()[0]
+            if ult and ult > d2: d2 = ult
         self.tv.delete(*self.tv.get_children())
         s = self.vs.get().strip().lower(); n = 0; tot = 0
         k, desc = self.orden
