@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.85"
+VERSION = "1.86"
 NOMBRE = "Diana"
 
 
@@ -2180,6 +2180,10 @@ class App:
             d1 = fmt_date(read_dmy(self.vd.get())); d2 = fmt_date(read_dmy(self.vh.get()))
         except ValueError as e:
             messagebox.showwarning("Fechas", str(e)); return
+        if d2 >= fmt_date(datetime.date.today()):
+            # "Hasta" en hoy o después: también salen las facturas con fecha posterior a hoy (no se esconde ninguna)
+            ult = self.db.one("SELECT MAX(date) FROM invoices WHERE deleted=0")[0]
+            if ult and ult > d2: d2 = ult
         self.tv_v.delete(*self.tv_v.get_children())
         s = self.vs.get().strip().lower(); f = self.vf.get()
         pays = {r[0]: r[1] for r in self.db.q("SELECT nro, SUM(amount) FROM payments GROUP BY nro")}
