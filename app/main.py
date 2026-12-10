@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.87"
+VERSION = "1.88"
 NOMBRE = "Diana"
 
 
@@ -1007,7 +1007,10 @@ class DocTab:
         top = ttk.Frame(fr); top.pack(fill="x", pady=4)
         first = self.db.one("SELECT MIN(date) FROM odocs WHERE kind=?", (kind,))[0]
         self.vd = tk.StringVar(value=dmy(first) if first else dmy(datetime.date.today()))
-        self.vh = tk.StringVar(value=dmy(datetime.date.today())); self.vs = tk.StringVar()
+        # "Hasta" empieza en hoy, o en la fecha de la última factura si alguna tiene fecha posterior a hoy;
+        # el rango se respeta tal cual: solo salen las facturas entre Desde y Hasta
+        _ult = self.db.one("SELECT MAX(date) FROM invoices WHERE deleted=0")[0]
+        self.vh = tk.StringVar(value=dmy(max(datetime.date.today(), datetime.date.fromisoformat(_ult)) if _ult else datetime.date.today())); self.vs = tk.StringVar()
         ttk.Label(top, text="Desde").pack(side="left", padx=3); fecha_entry(top, self.vd, 11).pack(side="left")
         ttk.Label(top, text="Hasta").pack(side="left", padx=3); fecha_entry(top, self.vh, 11).pack(side="left")
         ttk.Label(top, text="Buscar").pack(side="left", padx=(10, 3))
@@ -2180,10 +2183,6 @@ class App:
             d1 = fmt_date(read_dmy(self.vd.get())); d2 = fmt_date(read_dmy(self.vh.get()))
         except ValueError as e:
             messagebox.showwarning("Fechas", str(e)); return
-        if d2 >= fmt_date(datetime.date.today()):
-            # "Hasta" en hoy o después: también salen las facturas con fecha posterior a hoy (no se esconde ninguna)
-            ult = self.db.one("SELECT MAX(date) FROM invoices WHERE deleted=0")[0]
-            if ult and ult > d2: d2 = ult
         self.tv_v.delete(*self.tv_v.get_children())
         s = self.vs.get().strip().lower(); f = self.vf.get()
         pays = {r[0]: r[1] for r in self.db.q("SELECT nro, SUM(amount) FROM payments GROUP BY nro")}
