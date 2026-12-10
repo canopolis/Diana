@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.86"
+VERSION = "1.87"
 NOMBRE = "Diana"
 
 
@@ -2333,6 +2333,14 @@ class App:
         if abs(sub + itb - g["total"]) > 0.05:
             if not messagebox.askyesno("Facturación rápida", f"El total de la GTI es {m2(g['total'])} y la suma de los productos da "
                                        f"{m2(sub + itb)}.\n¿Crear la factura igual?"):
+                return
+        if g["fecha"] and g["fecha"] > datetime.date.today():
+            # la GTI trae fecha de emisión posterior a hoy: se avisa antes de guardar (la fecha debe ser la de la DGII)
+            if not messagebox.askyesno("Facturación rápida",
+                                       f"El e-NCF {g['ncf']} trae fecha de emisión {g['fecha'].strftime('%d/%m/%Y')}, "
+                                       f"posterior a hoy ({datetime.date.today().strftime('%d/%m/%Y')}).\n\n"
+                                       "Revise en Factura Dominicana si esa fecha es correcta.\n\n"
+                                       "¿Guardar la factura con esa fecha?"):
                 return
         if not confirmar_existencias(self.db, lines, None, "Facturación rápida"):
             return
