@@ -573,11 +573,13 @@ class DiarioTab:
             # "Hasta" en hoy o después: también salen los asientos con fecha posterior a hoy
             ult = self.gl.con.execute("SELECT MAX(date) FROM gl_jv").fetchone()[0]
             if ult and ult > d2: d2 = ult
+        # el mes del asiento es su Período (no su fecha): un asiento de período 11/2026 con fecha 10/12 sale en noviembre
+        m1 = int(d1[:4]) * 100 + int(d1[5:7]); m2_ = int(d2[:4]) * 100 + int(d2[5:7])
         self.tv.delete(*self.tv.get_children())
         s = self.vs.get().strip().lower(); n = 0; tot = 0
         k, desc = self.orden
-        for r in self.gl.con.execute(f"SELECT * FROM gl_jv WHERE date BETWEEN ? AND ? ORDER BY {k} {'DESC' if desc else 'ASC'}, "
-                                     "number DESC", (d1, d2)):
+        for r in self.gl.con.execute(f"SELECT * FROM gl_jv WHERE (year*100+period) BETWEEN ? AND ? ORDER BY year DESC, period DESC, "
+                                     f"{k} {'DESC' if desc else 'ASC'}, number DESC", (m1, m2_)):
             if s and s not in f"{r['number']} {r['descr']} {r['source']} {r['amount']:.2f}".lower():
                 continue
             self.tv.insert("", "end", iid=str(r["id"]), values=(f"{r['period']:02d}/{r['year']}", r["number"] or "AJ",

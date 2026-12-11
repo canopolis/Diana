@@ -482,14 +482,16 @@ class Contab:
     def mayor(self, cid, d1, d2):
         """Movimientos de la cuenta entre dos fechas con saldo inicial y corrido."""
         c = self.cuenta(cid)
+        # el mes del asiento es su Período (no su fecha): un asiento de período 11 con fecha de diciembre es de noviembre
+        m1 = int(d1[:4]) * 100 + int(d1[5:7]); m2_ = int(d2[:4]) * 100 + int(d2[5:7])
         ini = self.con.execute("SELECT COALESCE(SUM(l.amount),0) FROM gl_lines l JOIN gl_jv j ON j.id=l.jv_id "
-                               "WHERE l.account_id=? AND j.date<?", (cid, d1)).fetchone()[0]
+                               "WHERE l.account_id=? AND (j.year*100+j.period)<?", (cid, m1)).fetchone()[0]
         if c and c["type"] in (3, 4):   # cuentas de resultado: empiezan en cero cada año
             ini = self.con.execute("SELECT COALESCE(SUM(l.amount),0) FROM gl_lines l JOIN gl_jv j ON j.id=l.jv_id "
-                                   "WHERE l.account_id=? AND j.date<? AND j.date>=?", (cid, d1, d1[:4] + "-01-01")).fetchone()[0]
+                                   "WHERE l.account_id=? AND (j.year*100+j.period)<? AND j.year=?", (cid, m1, int(d1[:4]))).fetchone()[0]
         movs = self.con.execute("SELECT j.id, j.number, j.date, j.descr, j.source, l.amount, l.name FROM gl_lines l "
-                                "JOIN gl_jv j ON j.id=l.jv_id WHERE l.account_id=? AND j.date BETWEEN ? AND ? "
-                                "ORDER BY j.date, j.number", (cid, d1, d2)).fetchall()
+                                "JOIN gl_jv j ON j.id=l.jv_id WHERE l.account_id=? AND (j.year*100+j.period) BETWEEN ? AND ? "
+                                "ORDER BY j.year, j.period, j.date, j.number", (cid, m1, m2_)).fetchall()
         return ini, movs
 
     def balanza(self, year, period):

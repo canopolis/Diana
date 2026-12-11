@@ -80,7 +80,9 @@ def diario(gl, d1, d2, ruta):
               [(20, "l", "", "No."), (60, "l", "", "Fecha"), (115, "l", "", "Cuenta / Descripción"),
                (500, "r", "", "Débito"), (585, "r", "", "Crédito")], 8)
     td = tc = 0
-    for j in gl.con.execute("SELECT * FROM gl_jv WHERE date BETWEEN ? AND ? ORDER BY date, number", (d1, d2)).fetchall():
+    m1 = int(d1[:4]) * 100 + int(d1[5:7]); m2_ = int(d2[:4]) * 100 + int(d2[5:7])   # el mes del asiento es su Período
+    for j in gl.con.execute("SELECT * FROM gl_jv WHERE (year*100+period) BETWEEN ? AND ? ORDER BY year, period, date, number",
+                            (m1, m2_)).fetchall():
         t.need(30)
         t.row([j["number"] or "AJ", dmy(j["date"]), f"{j['descr']}   [{j['source']}]"], True)
         for l in gl.con.execute("SELECT l.*, a.code, a.name an FROM gl_lines l LEFT JOIN gl_accounts a ON a.id=l.account_id "
