@@ -575,6 +575,17 @@ class DB:
         paid = self.one("SELECT COALESCE(SUM(amount),0) FROM payments WHERE nro=?", (nro,))[0]
         return round(inv["saldo_base"] - paid + self.notes_adj().get(nro, 0), 2)
 
+    def leyenda_cobro(self, nro, monto, pid=None):
+        """'parcial' si el cobro deja saldo; 'final' si salda una factura que ya tenía cobros antes; '' si la paga de una vez.
+        pid = id de un cobro ya guardado (se miran solo los cobros anteriores a él)."""
+        inv = self.one("SELECT total,saldo_base,deleted FROM invoices WHERE nro=?", (nro,))
+        if not inv: return ""
+        q = "SELECT COALESCE(SUM(amount),0), COUNT(*) FROM payments WHERE nro=?" + (" AND id<?" if pid else "")
+        antes, n_antes = self.one(q, (nro, pid) if pid else (nro,))
+        saldo = round(inv["saldo_base"] - antes + self.notes_adj().get(nro, 0), 2)
+        if monto < saldo - 0.005: return "parcial"
+        return "final" if n_antes else ""
+
     def notes_adj(self):
         """Ajuste al saldo de cada factura por notas hechas en este programa: credito resta, debito suma."""
         adj = {}

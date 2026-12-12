@@ -34,10 +34,18 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.91"
+VERSION = "1.92"
 NOMBRE = "Diana"
 
 
+
+
+def nombre_cobro(db, nro, nombre, monto, pid=None):
+    """Cobro parcial: 'Pago parcial de factura N, X'. Cobro que salda una factura con cobros anteriores:
+    'Pago final factura N, X'. Cobro completo de una vez: 'Cobro de factura N, X'."""
+    t = db.leyenda_cobro(nro, monto, pid)
+    c = f", {(nombre or '').strip()}" if (nombre or "").strip() else ""
+    return {"parcial": f"Pago parcial de factura {nro}{c}", "final": f"Pago final factura {nro}{c}"}.get(t) or nombre_asiento("PAGO", nro, nombre)
 
 
 def nombre_asiento(tipo, nro, nombre=""):
@@ -1553,7 +1561,7 @@ class App:
             out.append(dict(fecha=p["date"][:10], ref=ref, tipo="Cobro", titulo=f"Asiento del cobro de la factura {p['nro']}" + ("  (NO CUADRA)" if mal else ""),
                             info=(NOCUADRA if mal else "") + f"COBRO con fecha {fd(p['date'])} de la factura {p['nro']} (factura con fecha {fd(p['fdate'])}"
                                  f"{', a crédito' if (p['fdate'] or '')[:10] < d1 else ''})   {p['name'] or ''}\nMonto {m2(p['amount'] or 0)}   Forma: {p['method'] or ''}",
-                            descr=nombre_asiento("PAGO", p['nro'], p['name']), op="cobro", montos=dict(monto=p["amount"] or 0), raiz=f"F:{p['nro']}"))
+                            descr=nombre_cobro(db, p['nro'], p['name'], p["amount"] or 0, p["id"]), op="cobro", montos=dict(monto=p["amount"] or 0), raiz=f"F:{p['nro']}"))
         for p in db.q("SELECT p.*, o.name, o.date AS fdate, o.due AS fdue, o.terms AS fterms FROM ap_payments p LEFT JOIN odocs o ON o.kind='O' AND o.nro=p.nro "
                       "WHERE (p.date BETWEEN ? AND ? OR 'APPAGO:'||p.id IN (SELECT ref FROM gl_despues)) ORDER BY p.date, p.id", (d1, d2)):
             ref = f"APPAGO:{p['id']}"
@@ -2487,7 +2495,7 @@ class App:
         asiento = self.gl_doc(self.root, f"PAGO:{sig}", f"Asiento del cobro de la factura {n}",
                               f"Cobro de la factura {n}   {inv['name'] if inv else ''}\nMonto {m2(monto)}   Forma: {forma}"
                               + (f"\nSaldo a favor del cliente (exceso): {m2(exceso)}" if exceso > 0.005 else ""),
-                              nombre_asiento("PAGO", n, inv['name'] if inv else ''), fecha, op, montos)
+                              nombre_cobro(self.db, n, inv['name'] if inv else '', monto), fecha, op, montos)
         if asiento is None: return
         self.db.add_payment(n, monto, forma, fecha, nota)
         pid = self.db.one("SELECT MAX(id) FROM payments")[0]
