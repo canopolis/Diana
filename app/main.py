@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.89"
+VERSION = "1.90"
 NOMBRE = "Diana"
 
 
@@ -2268,7 +2268,23 @@ class App:
                 if not p.result: return
                 cl = self.db.one("SELECT * FROM clients WHERE code=?", (p.result[0],))
             else:
-                errores.append(f"No hay cliente con RNC {g['rnc']} ({g['cliente_nombre']}).")
+                # el cliente no existe: se crea con los datos de la GTI y el código que le toca en Diana
+                cod = self.db.next_client_code("A")
+                dias = (g["vence"] - g["fecha"]).days if g["vence"] and g["fecha"] else 0
+                terms = "Efectivo" if dias <= 0 else next((t for t, n in DIAS.items() if n == dias and t != "Credito"), "Credito")
+                nom = (g["cliente_nombre"] or "").strip()
+                if messagebox.askyesno("Facturación rápida",
+                                       f"No hay cliente con RNC {g['rnc']} en Diana.\n\n¿Crearlo con los datos de la factura?\n\n"
+                                       f"Código:   {cod}\nNombre:   {nom}\nRNC:   {g['rnc']}\n"
+                                       f"Dirección:   {g.get('cliente_dir') or ''}\nTeléfono:   {g.get('cliente_tel') or ''}\n"
+                                       f"Condiciones:   {terms}"):
+                    self.db.save_client(dict(code=cod, name=nom, addr1=g.get("cliente_dir") or "", phone=g.get("cliente_tel") or "",
+                                             rnc=g["rnc"], terms=terms, ctype="C"))
+                    cl = self.db.one("SELECT * FROM clients WHERE code=?", (cod,))
+                    try: self.load_clientes()
+                    except Exception: pass
+                else:
+                    errores.append(f"No hay cliente con RNC {g['rnc']} ({g['cliente_nombre']}).")
         else:
             # sin RNC: si la GTI trae el nombre de un cliente (p. ej. un cliente con RNC que compra con factura de
             # consumidor final E32), se propone ese cliente; si dice "Consumidor final" o no trae nombre, va al independiente

@@ -40,6 +40,18 @@ def leer_gti(ruta):
     nombre, ic = despues("Cliente:")
     d["cliente_nombre"] = nombre
     d["rnc"] = despues("RNC:", ic, r"^\d{9,11}$")[0] if ic >= 0 else ""
+    # datos del comprador para crear el cliente si no existe: teléfono (Contacto) y dirección (puede seguir en otra línea)
+    d["cliente_tel"] = d["cliente_dir"] = ""
+    if ic >= 0:
+        tel, it = despues("Contacto:", ic, r"\d{3}.?\d{3}.?\d{4}")
+        if it >= 0 and it - ic < 8: d["cliente_tel"] = tel
+        dr, idr = despues("Dirección:", ic)
+        if idr >= 0 and idr - ic < 8 and dr and ":" not in dr:
+            k = L.index(dr, idr) if dr in L[idr:idr + 2] else idr
+            extra = L[k + 1] if k + 1 < len(L) else ""
+            if extra and ":" not in extra and not re.match(r"^(No\b|\d+\s)", extra) and len(extra) < 60:
+                dr = f"{dr} {extra}"
+            d["cliente_dir"] = dr
     d["emisor_rnc"] = despues("RNC:", 0, r"^\d{9,11}$")[0] if "Emisor:" in L else ""
     if ic >= 0:
         ie = L.index("Emisor:") if "Emisor:" in L else -1
