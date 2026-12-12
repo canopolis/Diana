@@ -43,13 +43,15 @@ def leer_gti(ruta):
     # datos del comprador para crear el cliente si no existe: teléfono (Contacto) y dirección (puede seguir en otra línea)
     d["cliente_tel"] = d["cliente_dir"] = ""
     if ic >= 0:
-        tel, it = despues("Contacto:", ic, r"\d{3}.?\d{3}.?\d{4}")
-        if it >= 0 and it - ic < 8: d["cliente_tel"] = tel
+        tel, it = despues("Contacto:", ic, r"\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}")   # 809-286-5941 o (809) 870-3571
+        if it >= 0 and it - ic < 8:
+            dg = re.sub(r"\D", "", tel)
+            d["cliente_tel"] = f"{dg[-10:-7]}-{dg[-7:-4]}-{dg[-4:]}" if len(dg) >= 10 else tel.strip()   # formato 809-870-3571
         dr, idr = despues("Dirección:", ic)
         if idr >= 0 and idr - ic < 8 and dr and ":" not in dr:
             k = L.index(dr, idr) if dr in L[idr:idr + 2] else idr
             extra = L[k + 1] if k + 1 < len(L) else ""
-            if extra and ":" not in extra and not re.match(r"^(No\b|\d+\s)", extra) and len(extra) < 60:
+            if extra and ":" not in extra and not re.match(r"^(No\b|\d+\s|Datos del|Factura|Página)", extra, re.I) and len(extra) < 60:
                 dr = f"{dr} {extra}"
             d["cliente_dir"] = dr
     d["emisor_rnc"] = despues("RNC:", 0, r"^\d{9,11}$")[0] if "Emisor:" in L else ""

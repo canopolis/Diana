@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.90"
+VERSION = "1.91"
 NOMBRE = "Diana"
 
 
@@ -2260,6 +2260,15 @@ class App:
                       if "".join(ch for ch in (c["rnc"] or "") if ch.isdigit()) == g["rnc"]]
             if len(mismos) == 1:
                 cl = mismos[0]
+                # si la ficha no tiene teléfono o dirección, se completan con los de la GTI (nunca se reemplaza lo que hay)
+                cambios = {}
+                if not (cl["phone"] or "").strip() and g.get("cliente_tel"): cambios["phone"] = g["cliente_tel"]
+                if not ((cl["addr1"] or "") + (cl["addr2"] or "") + (cl["addr3"] or "")).strip() and g.get("cliente_dir"):
+                    cambios["addr1"] = g["cliente_dir"]
+                if cambios:
+                    self.db.con.execute(f"UPDATE clients SET {', '.join(k + '=?' for k in cambios)} WHERE code=?",
+                                        (*cambios.values(), cl["code"])); self.db.con.commit()
+                    cl = self.db.one("SELECT * FROM clients WHERE code=?", (cl["code"],))
             elif len(mismos) > 1:
                 # mismo RNC con varias sucursales: el usuario elige a cual corresponde
                 rows = [(c["code"], c["name"], " ".join(x for x in (c["addr1"], c["addr2"], c["addr3"]) if x)) for c in mismos]
