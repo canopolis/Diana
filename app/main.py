@@ -34,7 +34,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.92"
+VERSION = "1.93"
 NOMBRE = "Diana"
 
 
@@ -151,6 +151,25 @@ def sin_tildes(t):
     import unicodedata
     t = unicodedata.normalize("NFD", (t or "").lower())
     return " ".join("".join(ch for ch in t if unicodedata.category(ch) != "Mn").split())
+
+
+def pdf_seguro(hacer, ruta, parent=None):
+    """Genera el PDF. Si el PDF anterior está abierto (Windows no deja reemplazarlo), lo guarda como 'nombre (2).pdf',
+    '(3)'... para que el documento se guarde igual. Devuelve la ruta usada."""
+    try:
+        hacer(ruta); return ruta
+    except PermissionError:
+        base = ruta[:-4]
+        for i in range(2, 50):
+            alt = f"{base} ({i}).pdf"
+            try:
+                hacer(alt)
+            except PermissionError:
+                continue
+            messagebox.showinfo("PDF", "El PDF anterior está abierto en otro programa y no se pudo reemplazar.\n\n"
+                                f"El documento se guardó bien y el PDF nuevo quedó como:\n{os.path.basename(alt)}", parent=parent)
+            return alt
+        raise
 
 
 def nombre_propio(t):
@@ -960,8 +979,7 @@ class InvoiceEditor(tk.Toplevel):
                     if not self.db.assign_odoc_ncf(self.kind, nro):
                         aviso = (f"No hay comprobantes disponibles para {KIND_NAME[self.kind].lower()}.\n"
                                  "Se guardó sin NCF; asígnelo después desde su pestaña con 'Asignar NCF'.")
-                ruta = self.app.doc_path(self.kind, nro)
-                gen_doc(self.db, self.kind, nro, ruta)
+                ruta = pdf_seguro(lambda r: gen_doc(self.db, self.kind, nro, r), self.app.doc_path(self.kind, nro), self)
             except Exception as e:
                 messagebox.showerror("Error", f"No se pudo guardar:\n{e}", parent=self); return
             self.saved = True; self.saved_nro = nro
@@ -994,8 +1012,7 @@ class InvoiceEditor(tk.Toplevel):
         try:
             nro = self.db.save_invoice(h, self.lines, [tuple(c) for c in self.comments])
             self.app.gl_grabar(self, asiento)
-            ruta = self.app.pdf_path(nro)
-            generar_factura(self.db, nro, ruta)
+            ruta = pdf_seguro(lambda r: generar_factura(self.db, nro, r), self.app.pdf_path(nro), self)
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo guardar:\n{e}", parent=self); return
         self.saved = True; self.saved_nro = nro
