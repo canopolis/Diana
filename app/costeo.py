@@ -152,8 +152,8 @@ def crear_ordenes(db, cid, d):
         lines = []
         for l in ls:
             p = db.one("SELECT descr, cost FROM products WHERE code=?", (l["code"],))
-            lines.append(dict(code=l["code"], descr=p["descr"], qty=round(l["cant"], 4), price=round(l["costo"], 2),
-                              cost=p["cost"] or 0, itbis=0, cost_local=round(l["local"], 2)))
+            lines.append(dict(code=l["code"], descr=p["descr"], qty=round(l["cant"], 4), price=round(l["costo"], 4),
+                              cost=p["cost"] or 0, itbis=0, cost_local=round(l["local"], 4)))
         db.save_odoc("O", h, lines, [])
         nros.append(nro)
     db.con.execute("UPDATE costeos SET ordenes=? WHERE id=?", (",".join(str(n) for n in nros), cid)); db.con.commit()
@@ -534,7 +534,8 @@ class CosteoWin(tk.Toplevel):
                 for k, v in (("bruto", l["qty"] * l["precio_m"]), ("g", l["g"] / ts), ("unit", l["g"] / ts / l["cant"]), ("costo", c),
                              ("b30", c * 1.42), ("b35", c * 1.53), ("b40", c * 1.66), ("b50", c / 0.5), ("venta", l["venta"]),
                              ("origen", l["origen"]), ("local", l["local"]), ("itbis_u", l["itbis_u"])):
-                    f[k].set(m2(v))
+                    # costos por unidad con 4 decimales: así cantidad x costo da exacto el total general
+                    f[k].set(f"{v:,.4f}" if k in ("origen", "local", "costo") else m2(v))
             self.tot["t_merc"].set(m2(T["mercancia"])); self.tot["t_flete"].set(m2(T["fletes"])); self.tot["t_ges"].set(m2(T["gestion"]))
             self.tot["t_trib"].set(m2(T["arancel"] + T["selectivo"])); self.tot["t_itbis"].set(m2(T["itbis"])); self.tot["t_total"].set(m2(T["costo"]))
         if mal:
