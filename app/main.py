@@ -4,6 +4,10 @@ import json
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+# Todas las ventanas se pueden minimizar y salen en la barra de Windows: sin "transient" (que quita el botón de
+# minimizar y las esconde junto con la principal; con "Mostrar escritorio" o Windows+D luego no volvían a abrir).
+tk.Wm.wm_transient = tk.Wm.transient = lambda self, master=None: None
+
 from db import calc_itbis, DB, APP_NAME, con_carpeta_app, leer_ubicacion, guardar_ubicacion, migrar_viejas, crear_subcarpetas, SUB, TIPOS, TIPOS_FACTURA, fmt_date, parse_date
 from importer import import_backup
 from contab import Contab
@@ -34,7 +38,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.92"
+VERSION = "1.94"
 NOMBRE = "Diana"
 
 
@@ -1261,6 +1265,7 @@ def elegir_carpeta_inicial(root):
 class App:
     def __init__(self):
         self.root = tk.Tk(); self.root.withdraw(); menu_edicion(self.root)
+        self.root.bind("<Map>", self._restaurar_ventanas, add="+")
         loc = elegir_carpeta_inicial(self.root)
         self.db = DB(loc=loc)
         self.gl = Contab(self.db)
@@ -2041,6 +2046,24 @@ class App:
         r = self.db.one("SELECT name, client FROM invoices WHERE nro=?", (nro,))
         quien = (r["name"] or r["client"] or "") if r else ""
         return os.path.join(self.db.carpeta("F"), nombre_archivo(f"{nombre_propio(quien)} factura número {nro}"))
+
+    def _restaurar_ventanas(self, e=None):
+        """Al volver a abrir la ventana principal (barra de tareas, Windows+D), se reabren las ventanas de Diana que
+        quedaron minimizadas, y la que espera respuesta queda al frente."""
+        if e is not None and e.widget is not self.root: return
+        def todas(w):
+            for c in w.winfo_children():
+                if isinstance(c, tk.Toplevel):
+                    yield c; yield from todas(c)
+        try:
+            ventanas = list(todas(self.root))
+            for w in ventanas:
+                if w.winfo_exists() and w.state() == "iconic": w.deiconify()
+            g = self.root.grab_current()
+            if g is not None and g.winfo_toplevel() is not self.root:
+                g.winfo_toplevel().lift(); g.winfo_toplevel().focus_force()
+        except Exception:
+            pass
 
     def renombrar_pdfs_viejos(self):
         """Una sola vez: los PDF guardados con los nombres viejos (fa_7297.pdf, guia_55.pdf, Estado_Cta_X_fecha.pdf...)
