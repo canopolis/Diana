@@ -38,7 +38,7 @@ from pdf_factura import generar_factura, generar_conduce, generar_cotizacion, ge
 import reportes
 import costeo
 
-VERSION = "1.95"
+VERSION = "1.96"
 NOMBRE = "Diana"
 
 
@@ -684,6 +684,7 @@ class InvoiceEditor(tk.Toplevel):
         ttk.Button(bf, text="Cambiar cantidad/precio", command=self.edit_line).pack(side="left", padx=3)
         ttk.Button(bf, text="Quitar línea", command=self.del_line).pack(side="left", padx=3)
         ttk.Button(bf, text="Agregar comentario a la línea", command=self.add_comment).pack(side="left", padx=3)
+        ttk.Button(bf, text="Mensajes guardados", command=self.mensajes_guardados).pack(side="left", padx=3)
         self.tot = ttk.Label(bf, text="", font=("Segoe UI", 11, "bold")); self.tot.pack(side="right", padx=8)
 
         b = ttk.Frame(self); b.pack(fill="x", padx=8, pady=8)
@@ -902,6 +903,70 @@ class InvoiceEditor(tk.Toplevel):
             del self.lines[i - 1]
             self.comments = [[p if p < i else p - 1, t] for p, t in self.comments if p != i]
         self.refresh_lines()
+
+    def mensajes_guardados(self):
+        """Mensajes que se guardan una vez (p. ej. la cuenta de banco) y se ponen en el documento con un clic.
+        Se pueden crear, editar y borrar. Se ponen debajo de la línea elegida (o de la última)."""
+        con = self.db.con
+        con.execute("CREATE TABLE IF NOT EXISTS mensajes_guardados(id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, texto TEXT)")
+        con.commit()
+        w = tk.Toplevel(self); w.title("Mensajes guardados"); w.grab_set()
+        tv = ttk.Treeview(w, columns=("n", "t"), show="headings", height=10)
+        tv.heading("n", text="Nombre"); tv.heading("t", text="Mensaje")
+        tv.column("n", width=180); tv.column("t", width=520)
+        tv.pack(fill="both", expand=True, padx=10, pady=8)
+        def cargar():
+            tv.delete(*tv.get_children())
+            for r in con.execute("SELECT id, nombre, texto FROM mensajes_guardados ORDER BY nombre"):
+                tv.insert("", "end", iid=str(r[0]), values=(r[1], " / ".join((r[2] or "").splitlines())))
+        def editor(mid=None):
+            r = con.execute("SELECT nombre, texto FROM mensajes_guardados WHERE id=?", (mid,)).fetchone() if mid else ("", "")
+            e = tk.Toplevel(w); e.title("Editar mensaje" if mid else "Nuevo mensaje"); e.grab_set()
+            ttk.Label(e, text="Nombre (para encontrarlo)").pack(anchor="w", padx=10, pady=(10, 0))
+            vn = tk.StringVar(value=r[0] or ""); ttk.Entry(e, textvariable=vn, width=50).pack(anchor="w", padx=10)
+            ttk.Label(e, text="Mensaje (cada renglón sale como una línea en el documento)").pack(anchor="w", padx=10, pady=(8, 0))
+            tx = tk.Text(e, width=70, height=6, font=("Verdana", 10)); tx.pack(padx=10); tx.insert("1.0", r[1] or "")
+            def ok():
+                t = tx.get("1.0", "end").strip()
+                if not t:
+                    messagebox.showwarning("Mensaje", "Escriba el mensaje.", parent=e); return
+                n = vn.get().strip() or t.splitlines()[0][:40]
+                if mid: con.execute("UPDATE mensajes_guardados SET nombre=?, texto=? WHERE id=?", (n, t, mid))
+                else: con.execute("INSERT INTO mensajes_guardados(nombre, texto) VALUES(?,?)", (n, t))
+                con.commit(); e.destroy(); cargar()
+            bb = ttk.Frame(e); bb.pack(pady=8)
+            ttk.Button(bb, text="Guardar", command=ok).pack(side="left", padx=4)
+            ttk.Button(bb, text="Cancelar", command=e.destroy).pack(side="left", padx=4)
+        def elegido():
+            x = tv.selection()
+            if not x: messagebox.showinfo("Mensajes", "Elija un mensaje.", parent=w)
+            return int(x[0]) if x else None
+        def poner(*a):
+            mid = elegido()
+            if not mid: return
+            s_ = self.sel(); pos = len(self.lines)
+            if s_ and s_.startswith("L"): pos = int(s_[1:])
+            if not pos:
+                messagebox.showinfo("Mensajes", "Primero agregue una línea de producto.", parent=w); return
+            t = con.execute("SELECT texto FROM mensajes_guardados WHERE id=?", (mid,)).fetchone()[0]
+            for renglon in (t or "").splitlines():
+                if renglon.strip(): self.comments.append([pos, renglon.rstrip()])
+            self.refresh_lines(); w.destroy()
+        def borrar():
+            mid = elegido()
+            if mid and messagebox.askyesno("Mensajes", "¿Borrar este mensaje guardado?\n\nLos documentos que ya lo tienen no cambian.", parent=w):
+                con.execute("DELETE FROM mensajes_guardados WHERE id=?", (mid,)); con.commit(); cargar()
+        tv.bind("<Double-1>", poner)
+        bb = ttk.Frame(w); bb.pack(pady=(0, 10))
+        ttk.Button(bb, text="Poner en el documento", command=poner).pack(side="left", padx=4)
+        ttk.Button(bb, text="Nuevo", command=editor).pack(side="left", padx=4)
+        ttk.Button(bb, text="Editar", command=lambda: (lambda m: m and editor(m))(elegido())).pack(side="left", padx=4)
+        ttk.Button(bb, text="Borrar", command=borrar).pack(side="left", padx=4)
+        ttk.Button(bb, text="Cerrar", command=w.destroy).pack(side="left", padx=4)
+        cargar()
+        if not tv.get_children():
+            con.execute("INSERT INTO mensajes_guardados(nombre, texto) VALUES(?,?)", ("Cuenta BHD", "Pagos a la cuenta de ahorros Canopolis # 2025602007\nRNC 130561974, la cuenta está en el BHD"))
+            con.commit(); cargar()
 
     def add_comment(self):
         s = self.sel()
